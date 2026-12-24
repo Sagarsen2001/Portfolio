@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { FileDown } from "lucide-react";
 import { CinematicCanvas } from "./components/cinematic/CinematicCanvas";
 import { CinematicController } from "./components/cinematic/CinematicController";
@@ -24,6 +24,18 @@ export function App() {
   const [exploredBuildings, setExploredBuildings] = useState<Set<string>>(new Set());
   const [showRecruiterView, setShowRecruiterView] = useState<boolean>(false);
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
+  const buildingTransitionTimerRef = useRef<number | null>(null);
+
+  const clearBuildingTransitionTimer = useCallback(() => {
+    if (buildingTransitionTimerRef.current !== null) {
+      window.clearTimeout(buildingTransitionTimerRef.current);
+      buildingTransitionTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearBuildingTransitionTimer();
+  }, [clearBuildingTransitionTimer]);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -34,44 +46,56 @@ export function App() {
     return () => mediaQuery.removeEventListener("change", listener);
   }, []);
 
-  const handleEnterCampus = () => {
+  const handleEnterCampus = useCallback(() => {
+    clearBuildingTransitionTimer();
     sessionStorage.setItem("operation_origin_intro_seen", "true");
     setMode("CAMPUS");
     setCurrentScene(4);
     soundEngine.playSuccess();
-  };
+  }, [clearBuildingTransitionTimer]);
 
-  const handleRestartIntro = () => {
+  const handleRestartIntro = useCallback(() => {
+    clearBuildingTransitionTimer();
     setCurrentScene(1);
     setCrisisTriggered(false);
     setActiveBuilding(null);
     setPresentationProjectId(null);
     setMode("CINEMATIC");
-  };
+  }, [clearBuildingTransitionTimer]);
 
-  const handleSelectBuilding = (buildingId: string) => {
-    setActiveBuilding(buildingId);
-    soundEngine.playBlip(950, 0.08);
+  const handleSelectBuilding = useCallback(
+    (buildingId: string) => {
+      clearBuildingTransitionTimer();
+      setActiveBuilding(buildingId);
+      soundEngine.playBlip(950, 0.08);
 
-    // Smooth camera glide into building entrance before opening the presentation
-    setTimeout(() => {
-      setPresentationProjectId(buildingId);
-      setExploredBuildings((prev) => new Set([...prev, buildingId]));
-    }, 550);
-  };
+      // Smooth camera glide into building entrance before opening the presentation
+      buildingTransitionTimerRef.current = window.setTimeout(() => {
+        buildingTransitionTimerRef.current = null;
+        setPresentationProjectId(buildingId);
+        setExploredBuildings((prev) => new Set([...prev, buildingId]));
+      }, 550);
+    },
+    [clearBuildingTransitionTimer]
+  );
 
-  const handleExitPresentation = () => {
+  const handleExitPresentation = useCallback(() => {
+    clearBuildingTransitionTimer();
     setPresentationProjectId(null);
     setActiveBuilding(null); // Camera smoothly resets to full campus plaza overview
     soundEngine.playBlip(700, 0.05);
-  };
+  }, [clearBuildingTransitionTimer]);
 
-  const handleSelectNextBuilding = (nextBuildingId: string) => {
-    setActiveBuilding(nextBuildingId);
-    setPresentationProjectId(nextBuildingId);
-    setExploredBuildings((prev) => new Set([...prev, nextBuildingId]));
-    soundEngine.playBlip(850, 0.06);
-  };
+  const handleSelectNextBuilding = useCallback(
+    (nextBuildingId: string) => {
+      clearBuildingTransitionTimer();
+      setActiveBuilding(nextBuildingId);
+      setPresentationProjectId(nextBuildingId);
+      setExploredBuildings((prev) => new Set([...prev, nextBuildingId]));
+      soundEngine.playBlip(850, 0.06);
+    },
+    [clearBuildingTransitionTimer]
+  );
 
   return (
     <div className="relative min-h-screen bg-[#f8fafc] text-slate-900 font-sans overflow-x-hidden">
@@ -81,6 +105,7 @@ export function App() {
         crisisTriggered={crisisTriggered}
         reducedMotion={reducedMotion}
         activeBuilding={activeBuilding}
+        isInteractive={mode === "CAMPUS" && !presentationProjectId && !showRecruiterView}
         onEnterBuilding={handleSelectBuilding}
       />
 

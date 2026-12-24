@@ -6,6 +6,7 @@ interface CinematicCanvasProps {
   crisisTriggered?: boolean;
   reducedMotion?: boolean;
   activeBuilding?: string | null;
+  isInteractive?: boolean;
   onEnterBuilding?: (buildingId: string) => void;
 }
 
@@ -515,6 +516,7 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
   crisisTriggered = false,
   reducedMotion = false,
   activeBuilding = null,
+  isInteractive = true,
   onEnterBuilding
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -527,6 +529,7 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
   const crisisTriggeredRef = useRef<boolean>(crisisTriggered);
   const reducedMotionRef = useRef<boolean>(reducedMotion);
   const activeBuildingRef = useRef<string | null>(activeBuilding);
+  const isInteractiveRef = useRef<boolean>(isInteractive);
   const onEnterBuildingRef = useRef(onEnterBuilding);
 
   useEffect(() => {
@@ -548,6 +551,14 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
   useEffect(() => {
     activeBuildingRef.current = activeBuilding;
   }, [activeBuilding]);
+
+  useEffect(() => {
+    isInteractiveRef.current = isInteractive;
+    if (!isInteractive) {
+      setHoveredBuildingTitle(null);
+      document.body.style.cursor = "default";
+    }
+  }, [isInteractive]);
 
   useEffect(() => {
     onEnterBuildingRef.current = onEnterBuilding;
@@ -606,10 +617,19 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
       mouseRef.current.targetX = (e.clientX / window.innerWidth) * 2 - 1;
       mouseRef.current.targetY = -(e.clientY / window.innerHeight) * 2 + 1;
 
-      mouseVecRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
-      mouseVecRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      const isDirectCanvasTarget =
+        e.target instanceof Node && containerRef.current?.contains(e.target);
 
-      if (currentSceneRef.current === 4 && cameraRef.current && buildingMeshesRef.current.length > 0) {
+      if (
+        isInteractiveRef.current &&
+        isDirectCanvasTarget &&
+        currentSceneRef.current === 4 &&
+        cameraRef.current &&
+        buildingMeshesRef.current.length > 0
+      ) {
+        mouseVecRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+        mouseVecRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
         raycasterRef.current.setFromCamera(mouseVecRef.current, cameraRef.current);
         const interactiveObjects = buildingMeshesRef.current.map((b) => b.mesh);
         const intersects = raycasterRef.current.intersectObjects(interactiveObjects, true);
@@ -622,14 +642,25 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
             return;
           }
         }
-        setHoveredBuildingTitle(null);
-        document.body.style.cursor = "default";
       }
+      setHoveredBuildingTitle(null);
+      document.body.style.cursor = "default";
     };
 
     const handleCanvasClick = (e: MouseEvent) => {
       const enterCb = onEnterBuildingRef.current;
-      if (currentSceneRef.current !== 4 || !cameraRef.current || !enterCb) return;
+      // Ignore clicks on HUD buttons, overlays, or modals so closing/switching modals never raycasts through to a 3D building
+      const isDirectCanvasTarget =
+        e.target instanceof Node && containerRef.current?.contains(e.target);
+      if (
+        !isInteractiveRef.current ||
+        !isDirectCanvasTarget ||
+        currentSceneRef.current !== 4 ||
+        !cameraRef.current ||
+        !enterCb
+      ) {
+        return;
+      }
 
       mouseVecRef.current.x = (e.clientX / window.innerWidth) * 2 - 1;
       mouseVecRef.current.y = -(e.clientY / window.innerHeight) * 2 + 1;
@@ -1648,7 +1679,7 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
       )}
 
       {/* Floating 3D Building Hover Tooltip */}
-      {currentScene === 4 && hoveredBuildingTitle && (
+      {isInteractive && currentScene === 4 && hoveredBuildingTitle && (
         <div className="absolute top-20 left-1/2 -translate-x-1/2 pointer-events-none z-30 animate-bounce">
           <div className="px-4 py-2 rounded-xl bg-slate-900/90 text-white font-mono text-xs font-bold tracking-wider border border-emerald-400 shadow-xl flex items-center space-x-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />

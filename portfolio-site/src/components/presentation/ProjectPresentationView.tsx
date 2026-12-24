@@ -250,6 +250,7 @@ export const ProjectPresentationView: React.FC<ProjectPresentationViewProps> = (
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         onExitToCampus();
       }
     };
@@ -439,7 +440,7 @@ export const ProjectPresentationView: React.FC<ProjectPresentationViewProps> = (
     >
       <div className="w-full max-w-6xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col my-auto text-slate-900">
         {/* Sticky Executive Presentation Header */}
-        <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 md:px-6 py-4 flex items-center justify-between gap-2 shadow-sm">
+        <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 md:px-6 py-4 flex flex-wrap items-center justify-between gap-2 shadow-sm">
           {/* Left Exit Action */}
           <div className="flex items-center space-x-3">
             <button
@@ -485,6 +486,7 @@ export const ProjectPresentationView: React.FC<ProjectPresentationViewProps> = (
               className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 text-xs font-mono font-bold transition border border-blue-200 shadow-sm active:scale-95"
               title={`Visit next facility: ${nextProject.codename}`}
             >
+              <span className="sm:hidden">NEXT</span>
               <span className="hidden sm:inline">NEXT FACILITY: {nextProject.codename}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
