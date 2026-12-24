@@ -46,6 +46,19 @@ export function App() {
     return () => mediaQuery.removeEventListener("change", listener);
   }, []);
 
+  useEffect(() => {
+    if (mode !== "CAMPUS" || !showRecruiterView || presentationProjectId) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        soundEngine.playBlip(700, 0.05);
+        setShowRecruiterView(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [mode, showRecruiterView, presentationProjectId]);
+
   const handleEnterCampus = useCallback(() => {
     clearBuildingTransitionTimer();
     sessionStorage.setItem("operation_origin_intro_seen", "true");
@@ -66,6 +79,7 @@ export function App() {
   const handleSelectBuilding = useCallback(
     (buildingId: string) => {
       clearBuildingTransitionTimer();
+      setShowRecruiterView(false);
       setActiveBuilding(buildingId);
       soundEngine.playBlip(950, 0.08);
 
@@ -78,6 +92,10 @@ export function App() {
     },
     [clearBuildingTransitionTimer]
   );
+
+  const handleToggleRecruiterView = useCallback(() => {
+    setShowRecruiterView((prev) => !prev);
+  }, []);
 
   const handleExitPresentation = useCallback(() => {
     clearBuildingTransitionTimer();
@@ -129,7 +147,7 @@ export function App() {
         <CampusPlazaView
           onSelectBuilding={handleSelectBuilding}
           onRestartIntro={handleRestartIntro}
-          onToggleRecruiterView={() => setShowRecruiterView((prev) => !prev)}
+          onToggleRecruiterView={handleToggleRecruiterView}
           showRecruiterView={showRecruiterView}
           exploredBuildings={exploredBuildings}
         />
@@ -145,35 +163,46 @@ export function App() {
         />
       )}
 
-      {/* Optional Recruiter Dossier Sections (shown when requested) */}
+      {/* Optional Recruiter Dossier Sections (full-screen overlay when requested) */}
       {mode === "CAMPUS" && showRecruiterView && !presentationProjectId && (
-        <div className="relative z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 mt-[100vh] shadow-2xl">
-          <div className="max-w-7xl mx-auto px-4 md:px-8 py-8 flex flex-col sm:flex-row justify-between items-start sm:items-center border-b border-slate-200 gap-4">
-            <div>
-              <h2 className="text-xl md:text-2xl font-extrabold text-slate-900 font-mono">
-                RECRUITER DOSSIER // SAGARSEN SETHI
-              </h2>
-              <p className="text-xs font-mono text-slate-600">
-                Full engineering portfolio, academic timeline, LeetCode metrics, and verified contact terminal
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <a
-                href={DEVELOPER_PROFILE.resumePath}
-                download="Sagarsen_Sethi_Resume.pdf"
-                onClick={() => soundEngine.playBlip(900, 0.05)}
-                className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-mono font-bold transition shadow-sm active:scale-95"
-                title="Download Latest Resume PDF"
-              >
-                <FileDown className="w-3.5 h-3.5" />
-                <span>DOWNLOAD RESUME [PDF]</span>
-              </a>
-              <button
-                onClick={() => setShowRecruiterView(false)}
-                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-mono font-bold transition border border-slate-300 shadow-sm"
-              >
-                RETURN TO 3D CAMPUS PLAZA
-              </button>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="recruiter-dossier-title"
+          className="fixed inset-0 z-40 bg-white/95 backdrop-blur-md overflow-y-auto shadow-2xl animate-fade-in"
+        >
+          <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm">
+            <div className="max-w-7xl mx-auto px-4 md:px-8 py-5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div>
+                <h2 id="recruiter-dossier-title" className="text-xl md:text-2xl font-extrabold text-slate-900 font-mono">
+                  RECRUITER DOSSIER // SAGARSEN SETHI
+                </h2>
+                <p className="text-xs font-mono text-slate-600">
+                  Full engineering portfolio, academic timeline, LeetCode metrics, and verified contact terminal
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <a
+                  href={DEVELOPER_PROFILE.resumePath}
+                  download="Sagarsen_Sethi_Resume.pdf"
+                  onClick={() => soundEngine.playBlip(900, 0.05)}
+                  className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-mono font-bold transition shadow-sm active:scale-95"
+                  title="Download Latest Resume PDF"
+                >
+                  <FileDown className="w-3.5 h-3.5" />
+                  <span>DOWNLOAD RESUME [PDF]</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playBlip(700, 0.05);
+                    setShowRecruiterView(false);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-mono font-bold transition shadow-sm active:scale-95"
+                >
+                  HIDE DOSSIER [ESC]
+                </button>
+              </div>
             </div>
           </div>
 

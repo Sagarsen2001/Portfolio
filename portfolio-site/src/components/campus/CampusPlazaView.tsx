@@ -86,6 +86,7 @@ export const CampusPlazaView: React.FC<CampusPlazaViewProps> = ({
         <div className="flex items-center space-x-2">
           {/* Toggle Recruiter Dossier */}
           <button
+            type="button"
             onClick={() => {
               soundEngine.playBlip(750, 0.05);
               onToggleRecruiterView();
@@ -98,6 +99,9 @@ export const CampusPlazaView: React.FC<CampusPlazaViewProps> = ({
             title="Toggle Full Recruiter Resume & Skills Dossier"
           >
             <FileText className="w-3.5 h-3.5" />
+            <span className="sm:hidden">
+              {showRecruiterView ? "HIDE" : "DOSSIER"}
+            </span>
             <span className="hidden sm:inline">
               {showRecruiterView ? "HIDE DOSSIER" : "RECRUITER DOSSIER"}
             </span>
@@ -117,6 +121,7 @@ export const CampusPlazaView: React.FC<CampusPlazaViewProps> = ({
 
           {/* Sound Toggle */}
           <button
+            type="button"
             onClick={toggleAudio}
             className="p-2 rounded-lg bg-slate-100 border border-slate-300 hover:bg-slate-200 text-slate-700 transition"
             title="Toggle Sound (Press M)"
@@ -127,6 +132,7 @@ export const CampusPlazaView: React.FC<CampusPlazaViewProps> = ({
 
           {/* Replay Cinematic Intro */}
           <button
+            type="button"
             onClick={() => {
               soundEngine.playBlip(750, 0.05);
               onRestartIntro();
@@ -299,6 +305,7 @@ export const CampusPlazaView: React.FC<CampusPlazaViewProps> = ({
                 {/* Enter Button */}
                 <div className="pt-2.5 flex items-center justify-between mt-2 border-t border-slate-200/80">
                   <button
+                    type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectBuilding(project.id);
