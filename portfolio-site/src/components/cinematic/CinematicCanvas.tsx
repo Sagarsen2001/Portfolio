@@ -825,8 +825,9 @@ export const CinematicCanvas: React.FC<CinematicCanvasProps> = ({
       treeGroup.add(createRealisticTree(14 + (treeVariant % 5) * 1.6, i + 3, 0.8 + (treeVariant % 3) * 0.15, treeVariant++));
     }
 
-    // Lush treeline backdrop behind Campus Quad
+    // Lush treeline backdrop behind Campus Quad (keep central avenue X in [-12, 12] clear)
     for (let x = -54; x <= 54; x += 9) {
+      if (Math.abs(x) < 12) continue;
       treeGroup.add(createRealisticTree(x, -68 - ((Math.abs(x) % 3) * 3), 1.05, treeVariant++));
     }
 
