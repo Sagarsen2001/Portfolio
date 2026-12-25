@@ -2,6 +2,7 @@ import * as THREE from "three";
 import {
   COLLECTIBLE_TOKENS,
   WORLD_DESTINATIONS,
+  WORLD_END_Z,
   type WorldDestination
 } from "./gameWorldData";
 import { createRadialGlowTexture } from "./PlayerCoupe";
@@ -14,10 +15,12 @@ export interface DestinationVisualNode {
 
 export interface CollectibleVisualNode {
   id: string;
+  destinationId: string;
   group: THREE.Group;
   crystal: THREE.Mesh;
   ring: THREE.Mesh;
   collected: boolean;
+  strikeTimer: number;
 }
 
 export interface WorldHandles {
@@ -153,13 +156,13 @@ function createAsphaltTextures(): {
   const map = new THREE.CanvasTexture(colorCanvas);
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
-  map.repeat.set(3, 145);
+  map.repeat.set(3, 330);
   map.needsUpdate = true;
 
   const roughnessMap = new THREE.CanvasTexture(roughCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(2, 145);
+  roughnessMap.repeat.set(2, 330);
   roughnessMap.needsUpdate = true;
 
   return { map, roughnessMap };
@@ -243,7 +246,7 @@ function createTokenLabelSprite(label: string, colorHex: string): THREE.Sprite {
     ctx.stroke();
 
     ctx.fillStyle = "#F4F7FC";
-    ctx.font = "700 36px monospace";
+    ctx.font = label.length > 6 ? "700 25px monospace" : "700 34px monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, 128, 49);
@@ -432,37 +435,39 @@ export function buildMidnightWorld(
   moonLight.position.set(28, 42, -120);
   scene.add(moonLight);
 
+  const highwayLen = Math.abs(WORLD_END_Z) + 70;
+  const worldCenterZ = 24 - highwayLen / 2;
+
   // Distant Mountain Silhouettes (flanking West/East and Far North)
-  const mountainWest = createMountainRange(740, 44, 0x071021, 1.4);
+  const mountainWest = createMountainRange(highwayLen + 140, 44, 0x071021, 1.4);
   mountainWest.rotation.y = Math.PI / 2;
-  mountainWest.position.set(-145, 0, -295);
+  mountainWest.position.set(-145, 0, worldCenterZ);
   scene.add(mountainWest);
 
-  const mountainEast = createMountainRange(740, 48, 0x060d1c, 3.1);
+  const mountainEast = createMountainRange(highwayLen + 140, 48, 0x060d1c, 3.1);
   mountainEast.rotation.y = -Math.PI / 2;
-  mountainEast.position.set(145, 0, -295);
+  mountainEast.position.set(145, 0, worldCenterZ);
   scene.add(mountainEast);
 
   const farMountain = createMountainRange(420, 38, 0x060e1e, 2.2);
-  farMountain.position.set(0, 0, -685);
+  farMountain.position.set(0, 0, WORLD_END_Z - 75);
   scene.add(farMountain);
 
   // Ground Terrain Plane
   const terrain = new THREE.Mesh(
-    new THREE.PlaneGeometry(420, 760),
+    new THREE.PlaneGeometry(420, highwayLen + 160),
     new THREE.MeshStandardMaterial({ color: 0x060c18, roughness: 0.96, metalness: 0.05 })
   );
   terrain.rotation.x = -Math.PI / 2;
-  terrain.position.set(0, -0.02, -310);
+  terrain.position.set(0, -0.02, worldCenterZ);
   terrain.receiveShadow = true;
   scene.add(terrain);
 
-  // Reflective Midnight Highway Asphalt (z: +24 -> -636)
+  // Reflective Midnight Highway Asphalt spanning the entire extended route
   const { map: asphaltMap, roughnessMap: asphaltRough } = createAsphaltTextures();
   registerTex(asphaltMap);
   registerTex(asphaltRough);
 
-  const highwayLen = 665;
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltMap,
     roughnessMap: asphaltRough,
@@ -472,21 +477,21 @@ export function buildMidnightWorld(
   });
   const road = new THREE.Mesh(new THREE.PlaneGeometry(16, highwayLen), roadMat);
   road.rotation.x = -Math.PI / 2;
-  road.position.set(0, 0.005, -306);
+  road.position.set(0, 0.005, worldCenterZ);
   road.receiveShadow = true;
   scene.add(road);
 
-  // Continuous Edge Markings & Guardrails (Instanced)
+  // Continuous Edge Markings
   const shoulderMat = new THREE.MeshBasicMaterial({ color: 0x9ab0ce });
   [-7.4, 7.4].forEach((sx) => {
     const line = new THREE.Mesh(new THREE.PlaneGeometry(0.16, highwayLen), shoulderMat);
     line.rotation.x = -Math.PI / 2;
-    line.position.set(sx, 0.012, -306);
+    line.position.set(sx, 0.012, worldCenterZ);
     scene.add(line);
   });
 
   // Instanced Center Dashed Markings & Amber Cat-Eye Reflectors
-  const dashCount = 92;
+  const dashCount = Math.ceil(highwayLen / 7.2);
   const dashGeo = new THREE.PlaneGeometry(0.22, 3.3);
   dashGeo.rotateX(-Math.PI / 2);
   const dashMat = new THREE.MeshBasicMaterial({ color: 0xf5bd67 });
@@ -498,7 +503,7 @@ export function buildMidnightWorld(
 
   const dummy = new THREE.Object3D();
   for (let i = 0; i < dashCount; i++) {
-    const dz = 18 - i * 7.1;
+    const dz = 18 - i * 7.2;
     dummy.position.set(0, 0.014, dz);
     dummy.updateMatrix();
     dashInstanced.setMatrixAt(i, dummy.matrix);
@@ -512,9 +517,9 @@ export function buildMidnightWorld(
   scene.add(dashInstanced);
   scene.add(catEyeInstanced);
 
-  // Instanced Streetlights (Pole + Arm + Bulb + Asphalt Amber Glow Pool) along the corridor
-  const lampCount = 26;
-  const lampSpacing = 25;
+  // Instanced Streetlights along entire extended route
+  const lampSpacing = 26;
+  const lampCount = Math.ceil(highwayLen / lampSpacing);
   const lampZPositions: number[] = [];
 
   const poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 6.2, 7);
@@ -584,7 +589,7 @@ export function buildMidnightWorld(
   scene.add(overheadAmberLights[0], overheadAmberLights[1]);
 
   // Instanced Stylized Midnight Trees
-  const treeCount = 72;
+  const treeCount = Math.ceil(highwayLen / 11);
   const trunkGeo = new THREE.CylinderGeometry(0.14, 0.22, 2.2, 6);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x101827, roughness: 0.9 });
   const crownGeo = new THREE.ConeGeometry(1.75, 4.6, 7);
@@ -594,8 +599,8 @@ export function buildMidnightWorld(
   const crownsInst = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
   for (let i = 0; i < treeCount; i++) {
     const side = i % 2 === 0 ? -1 : 1;
-    const tz = 16 - i * 8.9;
-    const tx = side * (21 + ((i * 19) % 14));
+    const tz = 16 - i * 11;
+    const tx = side * (22 + ((i * 19) % 14));
     const scale = 0.85 + (i % 4) * 0.24;
 
     dummy.position.set(tx, 1.1 * scale, tz);
@@ -613,7 +618,7 @@ export function buildMidnightWorld(
   crownsInst.instanceMatrix.needsUpdate = true;
   scene.add(trunksInst, crownsInst);
 
-  // Subtle Dynamic Highway Direction Gantry between Berhampur & NIT Warangal (z = -78)
+  // Subtle Dynamic Highway Direction Gantry between Berhampur & NIT Warangal (z = -114)
   const dynamicSignCanvas = document.createElement("canvas");
   dynamicSignCanvas.width = 768;
   dynamicSignCanvas.height = 176;
@@ -639,9 +644,9 @@ export function buildMidnightWorld(
     dynamicSignCtx.fillText(`DISTANCE REMAINING: ${distanceMeters} M`, 384, 122);
     dynamicSignTexture.needsUpdate = true;
   };
-  updateDynamicHighwaySign("NIT WARANGAL", 130);
+  updateDynamicHighwaySign("NIT WARANGAL", 196);
 
-  // Overhead Highway Gantry at z = -82
+  // Overhead Highway Gantry at z = -114
   const gantry = new THREE.Group();
   const pylonGeo = new THREE.CylinderGeometry(0.18, 0.22, 8.2, 8);
   const pylonMat = new THREE.MeshStandardMaterial({ color: 0x16243a, metalness: 0.78, roughness: 0.3 });
@@ -660,7 +665,7 @@ export function buildMidnightWorld(
   );
   gantryBoard.position.set(0, 6.2, 0.24);
   gantry.add(gantryBoard);
-  gantry.position.set(0, 0, -82);
+  gantry.position.set(0, 0, -114);
   scene.add(gantry);
 
   // Build 7 Distinct Open-World Destination Plazas & Unique Architecture
@@ -854,38 +859,45 @@ export function buildMidnightWorld(
     });
   });
 
-  // 8 Glowing Technological Collectibles along the Highway
+  // Glowing Technological Collectibles sized & positioned directly along driving lanes
   const collectibleNodes: CollectibleVisualNode[] = COLLECTIBLE_TOKENS.map((tok) => {
     const group = new THREE.Group();
     group.position.set(tok.x, 0, tok.z);
 
     const colorHex = new THREE.Color(tok.color).getHex();
     const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.68, 0),
+      new THREE.OctahedronGeometry(0.86, 0),
       new THREE.MeshBasicMaterial({ color: colorHex, wireframe: true })
     );
-    crystal.position.y = 1.25;
+    crystal.position.y = 1.3;
     group.add(crystal);
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.95, 1.15, 24),
-      new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+      new THREE.RingGeometry(1.25, 1.5, 28),
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.8
+      })
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.04;
     group.add(ring);
 
     const labelSprite = createTokenLabelSprite(tok.label, tok.color);
-    labelSprite.position.set(0, 2.55, 0);
+    labelSprite.position.set(0, 2.75, 0);
     group.add(labelSprite);
 
     scene.add(group);
     return {
       id: tok.id,
+      destinationId: tok.destinationId,
       group,
       crystal,
       ring,
-      collected: false
+      collected: false,
+      strikeTimer: -1
     };
   });
 

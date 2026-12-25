@@ -311,9 +311,17 @@ export function App() {
     [showToast]
   );
 
-  const handleAutoDriveCancelled = useCallback(() => {
-    setAutoDriveRequest(null);
-  }, []);
+  const handleAutoDockStarted = useCallback(
+    (dest: WorldDestination) => {
+      soundEngine.playBlip(680, 0.04);
+      showToast(
+        "STOPPED ON HIGHWAY",
+        `Auto-guiding into next destination: ${dest.shortLabel.toUpperCase()}`,
+        dest.accentColor
+      );
+    },
+    [showToast]
+  );
 
   const handleCollectToken = useCallback(
     (token: CollectibleToken) => {
@@ -412,7 +420,7 @@ export function App() {
         onDiscoverDestination={handleDiscoverDestination}
         onStopAtDestination={handleStopAtDestination}
         onAutoDriveArrived={handleAutoDriveArrived}
-        onAutoDriveCancelled={handleAutoDriveCancelled}
+        onAutoDockStarted={handleAutoDockStarted}
         onCollectToken={handleCollectToken}
         onReady={() => setSceneReady(true)}
       />
@@ -478,6 +486,7 @@ export function App() {
 
               <DestinationPanel
                 destination={activePanelDest}
+                collectedIds={collectedIds}
                 onDismiss={() => setActivePanelDest(null)}
                 onDriveToNext={handleDriveToDestination}
                 onOpenInteractiveLab={(projectId) => setSelectedProjectId(projectId)}

@@ -33,10 +33,16 @@ interface VehiclePhysicsState {
   roll: number;
 }
 
+interface CruiseControlState {
+  target: WorldDestination | null;
+  docking: boolean;
+  hasLeftPlaza: boolean;
+  highwayIdleTime: number;
+}
+
 interface StepResult {
   isBraking: boolean;
   arrivedDest: WorldDestination | null;
-  cancelledAutopilot: boolean;
 }
 
 interface GameSceneProps {
@@ -52,7 +58,7 @@ interface GameSceneProps {
   onDiscoverDestination: (dest: WorldDestination) => void;
   onStopAtDestination: (dest: WorldDestination) => void;
   onAutoDriveArrived: (dest: WorldDestination) => void;
-  onAutoDriveCancelled: () => void;
+  onAutoDockStarted: (dest: WorldDestination) => void;
   onCollectToken: (token: CollectibleToken) => void;
   onReady?: () => void;
 }
@@ -66,12 +72,48 @@ function getAllowedHalfWidthAtZ(z: number): number {
   return ROAD_HALF_WIDTH - 1.1;
 }
 
+function normalizeAngle(rad: number): number {
+  return Math.atan2(Math.sin(rad), Math.cos(rad));
+}
+
+function isCarStrikingToken(p: VehiclePhysicsState, tokX: number, tokZ: number): boolean {
+  const dx = tokX - p.x;
+  const dz = tokZ - p.z;
+  const cosH = Math.cos(p.heading);
+  const sinH = Math.sin(p.heading);
+  const localX = dx * cosH - dz * sinH;
+  const localZ = dx * sinH + dz * cosH;
+  return Math.abs(localX) < 1.95 && localZ > -3.4 && localZ < 2.9;
+}
+
+function findNextTargetToken(
+  p: VehiclePhysicsState,
+  targetDest: WorldDestination | null,
+  collectedSet: Set<string>
+): CollectibleToken | null {
+  if (!targetDest) return null;
+  const goingNorth = targetDest.parkTarget.z < p.z;
+  let best: CollectibleToken | null = null;
+  let bestDist = Infinity;
+
+  for (const tok of COLLECTIBLE_TOKENS) {
+    if (tok.destinationId !== targetDest.id || collectedSet.has(tok.id)) continue;
+    const dzAhead = goingNorth ? p.z - tok.z : tok.z - p.z;
+    if (dzAhead > 0.5 && dzAhead < 42 && dzAhead < bestDist) {
+      bestDist = dzAhead;
+      best = tok;
+    }
+  }
+  return best;
+}
+
 function advanceVehicleSimulation(
   p: VehiclePhysicsState,
   inp: VehicleInputState,
   curMode: GameModeState,
   portfolioScroll: number,
-  autoTarget: WorldDestination | null,
+  cruise: CruiseControlState,
+  collectedSet: Set<string>,
   delta: number
 ): StepResult {
   if (curMode !== "PLAYING") {
@@ -97,44 +139,47 @@ function advanceVehicleSimulation(
       p.pitch *= 0.88;
       p.roll *= 0.88;
     }
-    return { isBraking: portfolioBraking, arrivedDest: null, cancelledAutopilot: false };
+    return { isBraking: portfolioBraking, arrivedDest: null };
   }
 
-  // Hand off cleanly to manual control if the player presses any driving input during autopilot
-  const hasManualInput =
-    inp.forward || inp.backward || inp.left || inp.right || inp.handbrake;
-  let activeAutoTarget = autoTarget;
-  let cancelledAutopilot = false;
-  if (activeAutoTarget && hasManualInput) {
-    activeAutoTarget = null;
-    cancelledAutopilot = true;
-  }
-
-  // 1. AUTOPILOT CRUISE TO DESTINATION (smooth acceleration, lane cruise, & brake-to-park)
-  if (activeAutoTarget) {
-    const tx = activeAutoTarget.parkTarget.x;
-    const tz = activeAutoTarget.parkTarget.z;
-    const tHeading = activeAutoTarget.parkTarget.heading;
+  // 1. HIGHWAY COLLECTOR CRUISE OR AUTOMATIC DOCKING TO DESTINATION
+  if (cruise.target) {
+    const tx = cruise.target.parkTarget.x;
+    const tz = cruise.target.parkTarget.z;
+    const tHeading = cruise.target.parkTarget.heading;
     const dxToPark = tx - p.x;
     const dzToPark = tz - p.z;
     const distToPark = Math.hypot(dxToPark, dzToPark);
 
-    // Final settle right onto the pullover parking spot
-    if (distToPark < 1.35) {
+    const roadAxisHeading = tz < p.z ? 0 : Math.PI;
+    const isAlignedWithRoad =
+      Math.abs(normalizeAngle(p.heading - roadAxisHeading)) <= 0.75;
+
+    // If the player presses gas or steers while aligned on the open highway (> 26m out),
+    // switch smoothly back from docking to free-hand collector cruising!
+    if (
+      cruise.docking &&
+      distToPark > 26 &&
+      isAlignedWithRoad &&
+      (inp.forward || inp.left || inp.right)
+    ) {
+      cruise.docking = false;
+    }
+
+    // Final arrival settle directly onto pullover park spot
+    if (distToPark < 1.4) {
       p.velocity *= Math.max(0, 1 - 12 * delta);
       p.x += dxToPark * Math.min(1, delta * 7);
       p.z += dzToPark * Math.min(1, delta * 7);
-      const parkHeadingDiff = Math.atan2(
-        Math.sin(tHeading - p.heading),
-        Math.cos(tHeading - p.heading)
-      );
+      const parkHeadingDiff = normalizeAngle(tHeading - p.heading);
       p.heading += parkHeadingDiff * Math.min(1, delta * 6);
       p.steerAngle *= Math.max(0, 1 - 10 * delta);
       p.wheelSpin += p.velocity * delta * 2.6;
       p.pitch += (0.022 - p.pitch) * Math.min(1, delta * 8);
       p.roll *= Math.max(0, 1 - 8 * delta);
 
-      if (Math.abs(p.velocity) < 1.1 && distToPark < 0.8) {
+      if (Math.abs(p.velocity) < 1.1 && distToPark < 0.85) {
+        const arrived = cruise.target;
         p.x = tx;
         p.z = tz;
         p.heading = tHeading;
@@ -142,42 +187,122 @@ function advanceVehicleSimulation(
         p.steerAngle = 0;
         p.pitch = 0;
         p.roll = 0;
-        return {
-          isBraking: true,
-          arrivedDest: activeAutoTarget,
-          cancelledAutopilot: false
-        };
+        cruise.target = null;
+        cruise.docking = false;
+        cruise.hasLeftPlaza = false;
+        cruise.highwayIdleTime = 0;
+        return { isBraking: true, arrivedDest: arrived };
       }
-      return { isBraking: true, arrivedDest: null, cancelledAutopilot: false };
+      return { isBraking: true, arrivedDest: null };
     }
 
-    // Highway lane waypoint while far (> 26m), then curved pull-off directly into park pad
+    // Enter automatic docking smoothly during turnarounds or the final 26m approach
+    const inDockingPhase = cruise.docking || distToPark <= 26 || !isAlignedWithRoad;
+
+    if (!inDockingPhase) {
+      // A) FREE-HAND COLLECTING CRUISE (Player controls A/D lanes + W boost / S brake!)
+      const roadAxisHeading = tz < p.z ? 0 : Math.PI;
+      const baseCruiseSpeed = 22.5; // ~81 km/h comfortable lane-weaving pace
+      const maxBoostSpeed = 36;
+      const brakeDecel = 34;
+      const handbrakeDecel = 46;
+      const isBraking = inp.backward || inp.handbrake;
+
+      if (inp.handbrake) {
+        p.velocity = Math.max(0, p.velocity - handbrakeDecel * delta);
+      } else if (inp.backward) {
+        p.velocity = Math.max(0, p.velocity - brakeDecel * delta);
+      } else if (inp.forward) {
+        p.velocity = Math.min(maxBoostSpeed, p.velocity + 21 * delta);
+      } else {
+        // Gentle automatic forward propulsion toward cruise speed
+        if (p.velocity < baseCruiseSpeed) {
+          p.velocity = Math.min(baseCruiseSpeed, p.velocity + 15 * delta);
+        } else {
+          p.velocity = Math.max(baseCruiseSpeed, p.velocity - 8 * delta);
+        }
+      }
+
+      // If user stops manually using brake/handbrake mid-route, auto-dock straight to destination!
+      if (isBraking && p.velocity <= 1.2) {
+        cruise.docking = true;
+      }
+
+      // Full free-hand steering across lanes; if hands-off, smoothly align to strike next tool crystal ahead!
+      const nextTokenAhead =
+        !inp.left && !inp.right ? findNextTargetToken(p, cruise.target, collectedSet) : null;
+
+      if (inp.left || inp.right) {
+        const manualSteer = (inp.left ? 1 : 0) * 0.48 + (inp.right ? -1 : 0) * 0.48;
+        p.steerAngle += (manualSteer - p.steerAngle) * Math.min(1, delta * 10);
+      } else if (nextTokenAhead) {
+        const aimHeading = Math.atan2(-(nextTokenAhead.x - p.x), -(nextTokenAhead.z - p.z));
+        const aimDiff = normalizeAngle(aimHeading - p.heading);
+        const strikeSteer = Math.max(-0.44, Math.min(0.44, aimDiff * 1.45));
+        p.steerAngle += (strikeSteer - p.steerAngle) * Math.min(1, delta * 9.5);
+      } else {
+        p.steerAngle += (0 - p.steerAngle) * Math.min(1, delta * 10);
+      }
+
+      if (Math.abs(p.velocity) > 0.2) {
+        const turnFactor = Math.min(1, Math.abs(p.velocity) / 7);
+        p.heading += p.steerAngle * turnFactor * delta * 2.25;
+      }
+
+      // Gently stabilize heading relative to road axis only when no manual turn or token target exists
+      const relHeading = normalizeAngle(p.heading - roadAxisHeading);
+      if (!inp.left && !inp.right && !nextTokenAhead) {
+        p.heading -= relHeading * Math.min(1, delta * 2.5);
+      } else {
+        const clampedRel = Math.max(-0.62, Math.min(0.62, relHeading));
+        p.heading = roadAxisHeading + clampedRel;
+      }
+
+      p.x += -Math.sin(p.heading) * p.velocity * delta;
+      p.z += -Math.cos(p.heading) * p.velocity * delta;
+
+      const maxX = getAllowedHalfWidthAtZ(p.z);
+      if (p.x > maxX) {
+        p.x = maxX;
+        p.heading = normalizeAngle(p.heading + 0.08);
+      } else if (p.x < -maxX) {
+        p.x = -maxX;
+        p.heading = normalizeAngle(p.heading - 0.08);
+      }
+      p.z = Math.max(WORLD_END_Z, Math.min(WORLD_START_Z + 4, p.z));
+      p.wheelSpin += p.velocity * delta * 2.6;
+
+      const targetPitch = isBraking ? 0.024 : inp.forward ? -0.016 : 0;
+      const targetRoll = -p.steerAngle * Math.min(1, Math.abs(p.velocity) / 14) * 0.055;
+      p.pitch += (targetPitch - p.pitch) * Math.min(1, delta * 8);
+      p.roll += (targetRoll - p.roll) * Math.min(1, delta * 8);
+
+      return { isBraking, arrivedDest: null };
+    }
+
+    // B) DOCKING / FINAL AUTO-PARK CURVE
     const dirZSign = tz < p.z ? -1 : 1;
     const waypointX = distToPark > 26 ? 0 : tx;
     const waypointZ = distToPark > 26 ? tz - dirZSign * 22 : tz;
 
     const desiredHeading = Math.atan2(-(waypointX - p.x), -(waypointZ - p.z));
-    const headingDiff = Math.atan2(
-      Math.sin(desiredHeading - p.heading),
-      Math.cos(desiredHeading - p.heading)
-    );
+    const headingDiff = normalizeAngle(desiredHeading - p.heading);
 
     const targetSteer = Math.max(-0.46, Math.min(0.46, headingDiff * 1.35));
     p.steerAngle += (targetSteer - p.steerAngle) * Math.min(1, delta * 8.5);
 
-    // Dynamic cruise & smooth braking curve near destination
     let targetSpeed = 35;
     if (Math.abs(headingDiff) > 0.72) {
       targetSpeed = 8.5;
     } else if (distToPark < 28) {
       targetSpeed = Math.max(3.5, Math.sqrt(distToPark) * 5.2);
     } else {
-      targetSpeed = Math.min(35, Math.max(18, distToPark * 0.7));
+      targetSpeed = Math.min(35, Math.max(20, distToPark * 0.72));
     }
 
     let autoBraking = false;
     if (p.velocity < targetSpeed) {
-      p.velocity = Math.min(targetSpeed, p.velocity + 21 * delta);
+      p.velocity = Math.min(targetSpeed, p.velocity + 22 * delta);
     } else if (p.velocity > targetSpeed + 0.4) {
       p.velocity = Math.max(targetSpeed, p.velocity - 30 * delta);
       autoBraking = true;
@@ -191,12 +316,10 @@ function advanceVehicleSimulation(
     p.x += -Math.sin(p.heading) * p.velocity * delta;
     p.z += -Math.cos(p.heading) * p.velocity * delta;
 
-    // Slight U-turn shoulder room only during heading turnaround
     const turnSlack = Math.abs(headingDiff) > 0.9 ? 2.6 : 0;
     const maxX = getAllowedHalfWidthAtZ(p.z) + turnSlack;
     p.x = Math.max(-maxX, Math.min(maxX, p.x));
     p.z = Math.max(WORLD_END_Z, Math.min(WORLD_START_Z + 4, p.z));
-
     p.wheelSpin += p.velocity * delta * 2.6;
 
     const targetPitch = autoBraking ? 0.025 : p.velocity < targetSpeed - 1 ? -0.017 : 0;
@@ -204,10 +327,10 @@ function advanceVehicleSimulation(
     p.pitch += (targetPitch - p.pitch) * Math.min(1, delta * 8);
     p.roll += (targetRoll - p.roll) * Math.min(1, delta * 8);
 
-    return { isBraking: autoBraking, arrivedDest: null, cancelledAutopilot: false };
+    return { isBraking: autoBraking, arrivedDest: null };
   }
 
-  // 2. MANUAL PLAYER DRIVING PHYSICS
+  // 2. PURE MANUAL PLAYER DRIVING PHYSICS
   const maxForward = 34; // ~122 km/h
   const maxReverse = -11;
   const accelRate = 20;
@@ -242,7 +365,7 @@ function advanceVehicleSimulation(
 
   p.velocity = Math.max(maxReverse, Math.min(maxForward, p.velocity));
 
-  const targetSteer = (inp.left ? 1 : 0) * 0.46 + (inp.right ? -1 : 0) * 0.46;
+  const targetSteer = (inp.left ? 1 : 0) * 0.48 + (inp.right ? -1 : 0) * 0.48;
   p.steerAngle += (targetSteer - p.steerAngle) * Math.min(1, delta * 9.5);
 
   if (Math.abs(p.velocity) > 0.25) {
@@ -279,11 +402,7 @@ function advanceVehicleSimulation(
   p.pitch += (targetPitch - p.pitch) * Math.min(1, delta * 8);
   p.roll += (targetRoll - p.roll) * Math.min(1, delta * 8);
 
-  return {
-    isBraking: braking || p.velocity < -0.5,
-    arrivedDest: null,
-    cancelledAutopilot
-  };
+  return { isBraking: braking || p.velocity < -0.5, arrivedDest: null };
 }
 
 export function GameScene({
@@ -299,7 +418,7 @@ export function GameScene({
   onDiscoverDestination,
   onStopAtDestination,
   onAutoDriveArrived,
-  onAutoDriveCancelled,
+  onAutoDockStarted,
   onCollectToken,
   onReady
 }: GameSceneProps) {
@@ -317,7 +436,7 @@ export function GameScene({
   const onDiscoverRef = useRef(onDiscoverDestination);
   const onStopAtDestRef = useRef(onStopAtDestination);
   const onAutoArrivedRef = useRef(onAutoDriveArrived);
-  const onAutoCancelledRef = useRef(onAutoDriveCancelled);
+  const onAutoDockStartedRef = useRef(onAutoDockStarted);
   const onCollectRef = useRef(onCollectToken);
   const onReadyRef = useRef(onReady);
 
@@ -332,7 +451,13 @@ export function GameScene({
     roll: 0
   });
 
-  const autoTargetRef = useRef<WorldDestination | null>(null);
+  const cruiseRef = useRef<CruiseControlState>({
+    target: null,
+    docking: false,
+    hasLeftPlaza: false,
+    highwayIdleTime: 0
+  });
+
   const parkedNoticeDestIdRef = useRef<string | null>("berhampur-university");
   const mouseRef = useRef({ x: 0, y: 0, targetX: 0, targetY: 0 });
   const worldHandlesRef = useRef<ReturnType<typeof buildMidnightWorld>["handles"] | null>(null);
@@ -363,7 +488,7 @@ export function GameScene({
     onDiscoverRef.current = onDiscoverDestination;
     onStopAtDestRef.current = onStopAtDestination;
     onAutoArrivedRef.current = onAutoDriveArrived;
-    onAutoCancelledRef.current = onAutoDriveCancelled;
+    onAutoDockStartedRef.current = onAutoDockStarted;
     onCollectRef.current = onCollectToken;
     onReadyRef.current = onReady;
   }, [
@@ -371,7 +496,7 @@ export function GameScene({
     onDiscoverDestination,
     onStopAtDestination,
     onAutoDriveArrived,
-    onAutoDriveCancelled,
+    onAutoDockStarted,
     onCollectToken,
     onReady
   ]);
@@ -379,7 +504,12 @@ export function GameScene({
   // Reset Journey to Berhampur University Start
   useEffect(() => {
     if (resetNonce === 0) return;
-    autoTargetRef.current = null;
+    cruiseRef.current = {
+      target: null,
+      docking: false,
+      hasLeftPlaza: false,
+      highwayIdleTime: 0
+    };
     parkedNoticeDestIdRef.current = "berhampur-university";
     physicsRef.current = {
       x: 0,
@@ -394,18 +524,28 @@ export function GameScene({
     snapCameraRef.current = true;
     worldHandlesRef.current?.collectibleNodes.forEach((node) => {
       node.collected = false;
+      node.strikeTimer = -1;
+      node.crystal.scale.setScalar(1);
+      node.crystal.position.y = 1.3;
+      node.ring.scale.setScalar(1);
+      (node.ring.material as THREE.MeshBasicMaterial).opacity = 0.8;
       node.group.visible = true;
     });
   }, [resetNonce]);
 
-  // Start animated Auto-Drive run toward requested destination (or park calmly if reduced-motion)
+  // Start Collector Cruise toward requested destination (or park cleanly if reduced-motion)
   useEffect(() => {
     if (!autoDriveRequest) return;
     const dest = WORLD_DESTINATIONS.find((d) => d.id === autoDriveRequest.destinationId);
     if (!dest) return;
 
     if (reducedMotionRef.current) {
-      autoTargetRef.current = null;
+      cruiseRef.current = {
+        target: null,
+        docking: false,
+        hasLeftPlaza: false,
+        highwayIdleTime: 0
+      };
       parkedNoticeDestIdRef.current = dest.id;
       physicsRef.current = {
         x: dest.parkTarget.x,
@@ -421,11 +561,16 @@ export function GameScene({
       onAutoArrivedRef.current(dest);
     } else {
       parkedNoticeDestIdRef.current = null;
-      autoTargetRef.current = dest;
+      cruiseRef.current = {
+        target: dest,
+        docking: false,
+        hasLeftPlaza: true,
+        highwayIdleTime: 0
+      };
     }
   }, [autoDriveRequest]);
 
-  // Subtle camera look offset from desktop mouse movement
+  // Desktop cursor parallax look offset
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return;
@@ -435,6 +580,113 @@ export function GameScene({
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     return () => window.removeEventListener("pointermove", onPointerMove);
   }, []);
+
+  /**
+   * Shared destination proximity + automatic dock-on-stop evaluator across WebGL & 2D modes.
+   */
+  const evaluateDestinationProgress = (
+    p: VehiclePhysicsState,
+    inp: VehicleInputState,
+    delta: number
+  ) => {
+    let nearbyDest: WorldDestination | null = null;
+    let nextUndiscovered: WorldDestination | null = null;
+    let currentLoc = "Midnight Highway";
+    let minDestDist = Infinity;
+
+    for (const dest of WORLD_DESTINATIONS) {
+      const distToDest = Math.hypot(p.x - dest.parkTarget.x * 0.6, p.z - dest.z);
+      const isDiscovered = discoveredRef.current.has(dest.id);
+
+      if (distToDest < dest.triggerRadius && distToDest < minDestDist) {
+        minDestDist = distToDest;
+        nearbyDest = dest;
+        currentLoc = dest.title;
+      }
+      if (!isDiscovered && !nextUndiscovered) {
+        nextUndiscovered = dest;
+      }
+    }
+
+    if (!nextUndiscovered) {
+      nextUndiscovered =
+        WORLD_DESTINATIONS.find((d) => d.z < p.z - 8) ??
+        WORLD_DESTINATIONS[WORLD_DESTINATIONS.length - 1];
+    }
+
+    const activeNext = cruiseRef.current.target ?? nextUndiscovered;
+
+    if (modeRef.current === "PLAYING" && cruiseRef.current.target === null) {
+      if (nearbyDest) {
+        cruiseRef.current.hasLeftPlaza = false;
+        cruiseRef.current.highwayIdleTime = 0;
+
+        if (!discoveredRef.current.has(nearbyDest.id)) {
+          discoveredRef.current.add(nearbyDest.id);
+          onDiscoverRef.current(nearbyDest);
+        }
+
+        const isStoppedNearDest =
+          Math.abs(p.velocity) < 1.6 && !inp.forward && !inp.backward;
+
+        if (isStoppedNearDest && parkedNoticeDestIdRef.current !== nearbyDest.id) {
+          parkedNoticeDestIdRef.current = nearbyDest.id;
+          p.velocity = 0;
+          onStopAtDestRef.current(nearbyDest);
+        }
+      } else {
+        parkedNoticeDestIdRef.current = null;
+        if (Math.abs(p.velocity) > 4.0) {
+          cruiseRef.current.hasLeftPlaza = true;
+          cruiseRef.current.highwayIdleTime = 0;
+        }
+
+        // Player stopped on open highway between stops -> auto-dock smoothly to next destination ahead!
+        const playerHoldingControls = inp.forward || inp.left || inp.right;
+        const playerActivelyReversing = inp.backward && p.velocity < -0.5;
+        if (
+          cruiseRef.current.hasLeftPlaza &&
+          !playerHoldingControls &&
+          !playerActivelyReversing &&
+          Math.abs(p.velocity) < 1.5
+        ) {
+          cruiseRef.current.highwayIdleTime += delta;
+          if (cruiseRef.current.highwayIdleTime >= 0.45) {
+            const aheadDest =
+              WORLD_DESTINATIONS.find((d) => d.z < p.z - 6) ??
+              WORLD_DESTINATIONS[WORLD_DESTINATIONS.length - 1];
+            cruiseRef.current.target = aheadDest;
+            cruiseRef.current.docking = true;
+            cruiseRef.current.hasLeftPlaza = false;
+            cruiseRef.current.highwayIdleTime = 0;
+            onAutoDockStartedRef.current(aheadDest);
+          }
+        } else {
+          cruiseRef.current.highwayIdleTime = 0;
+        }
+      }
+    }
+
+    const drivingStatus: DrivingStatus =
+      cruiseRef.current.target !== null
+        ? cruiseRef.current.docking ||
+          Math.hypot(
+            cruiseRef.current.target.parkTarget.x - p.x,
+            cruiseRef.current.target.parkTarget.z - p.z
+          ) <= 26
+          ? "DOCKING"
+          : "CRUISING"
+        : Math.abs(p.velocity) >= 1.5 || inp.forward || inp.backward
+        ? "MANUAL"
+        : "PARKED";
+
+    return {
+      nearbyDest,
+      activeNext,
+      currentLoc,
+      drivingStatus
+    };
+  };
 
   // Three.js WebGL Engine
   useEffect(() => {
@@ -523,16 +775,12 @@ export function GameScene({
         inputRef.current,
         modeRef.current,
         portfolioScrollRef.current,
-        autoTargetRef.current,
+        cruiseRef.current,
+        collectedRef.current,
         delta
       );
 
-      if (simResult.cancelledAutopilot) {
-        autoTargetRef.current = null;
-        onAutoCancelledRef.current();
-      }
       if (simResult.arrivedDest) {
-        autoTargetRef.current = null;
         parkedNoticeDestIdRef.current = simResult.arrivedDest.id;
         discoveredRef.current.add(simResult.arrivedDest.id);
         onAutoArrivedRef.current(simResult.arrivedDest);
@@ -540,7 +788,7 @@ export function GameScene({
 
       const p = physicsRef.current;
 
-      // Update vehicle transform, front steering & brake lighting
+      // Update vehicle transform, wheel rotation, front steering & brake lighting
       coupe.root.position.set(p.x, 0, p.z);
       coupe.root.rotation.y = p.heading;
       coupe.bodyTilt.rotation.x = p.pitch;
@@ -575,7 +823,7 @@ export function GameScene({
         handles.overheadAmberLights[1].position.set(4.8, 5.4, lampZs[closestIdx + 1]);
       }
 
-      // Keep sky, stars & full moon anchored smoothly on horizon
+      // Sky, stars & moon follow seamlessly on the distant horizon
       handles.skyDome.position.z = p.z;
       handles.moonGroup.position.z = p.z - 220;
       handles.starLayers.forEach((layer, idx) => {
@@ -584,90 +832,63 @@ export function GameScene({
         mat.opacity = 0.58 + 0.22 * Math.sin(elapsedTotal * (1.2 + idx * 0.6));
       });
 
-      // Collectibles animation & collision pickup
+      const { nearbyDest, activeNext, currentLoc, drivingStatus } =
+        evaluateDestinationProgress(p, inputRef.current, delta);
+
+      const activeTravelTargetId = cruiseRef.current.target?.id ?? null;
+
+      // Collectibles animation, bumper-strike collision & strike-burst feedback
       handles.collectibleNodes.forEach((cNode) => {
-        if (collectedRef.current.has(cNode.id)) {
+        if (cNode.strikeTimer >= 0) {
+          cNode.strikeTimer += delta * 2.8;
+          const t = Math.min(1, cNode.strikeTimer);
+          cNode.group.visible = true;
+          cNode.crystal.position.y = 1.3 + t * 2.4;
+          cNode.crystal.rotation.y += delta * 9;
+          cNode.crystal.scale.setScalar(1 + t * 0.7);
+          cNode.ring.scale.setScalar(1 + t * 2.1);
+          (cNode.ring.material as THREE.MeshBasicMaterial).opacity = 0.85 * (1 - t);
+          if (t >= 1) {
+            cNode.strikeTimer = -1;
+            cNode.group.visible = false;
+          }
+          return;
+        }
+
+        const matchesTripTarget =
+          activeTravelTargetId === null || cNode.destinationId === activeTravelTargetId;
+        if (collectedRef.current.has(cNode.id) || !matchesTripTarget) {
           cNode.group.visible = false;
           return;
         }
         cNode.group.visible = true;
         cNode.crystal.rotation.y = elapsedTotal * 1.8;
-        cNode.crystal.position.y = 1.25 + Math.sin(elapsedTotal * 2.8 + cNode.group.position.z) * 0.18;
+        cNode.crystal.position.y = 1.3 + Math.sin(elapsedTotal * 2.8 + cNode.group.position.z) * 0.16;
         cNode.ring.rotation.z = elapsedTotal * 1.2;
 
-        if (modeRef.current === "PLAYING") {
-          const dx = p.x - cNode.group.position.x;
-          const dz = p.z - cNode.group.position.z;
-          if (dx * dx + dz * dz < 11.5) {
-            cNode.collected = true;
-            cNode.group.visible = false;
-            const tok = COLLECTIBLE_TOKENS.find((t) => t.id === cNode.id);
-            if (tok) {
-              collectedRef.current.add(tok.id);
-              onCollectRef.current(tok);
-            }
+        if (
+          modeRef.current === "PLAYING" &&
+          isCarStrikingToken(p, cNode.group.position.x, cNode.group.position.z)
+        ) {
+          cNode.collected = true;
+          cNode.strikeTimer = 0.001;
+          const tok = COLLECTIBLE_TOKENS.find((t) => t.id === cNode.id);
+          if (tok) {
+            collectedRef.current.add(tok.id);
+            onCollectRef.current(tok);
           }
         }
       });
 
-      // Destination proximity detection & park-on-stop arrival trigger
-      let nearbyDest: WorldDestination | null = null;
-      let nextUndiscovered: WorldDestination | null = null;
-      let currentLoc = "Midnight Highway";
-      let minDestDist = Infinity;
-
+      // Destination beacon pulse animation
       for (const node of handles.destinationNodes) {
         const dest = node.destination;
         const distToDest = Math.hypot(p.x - dest.parkTarget.x * 0.6, p.z - dest.z);
         const isDiscovered = discoveredRef.current.has(dest.id);
-
         node.beaconCore.rotation.y = elapsedTotal * 1.4;
         node.beaconRingMat.opacity = distToDest < dest.triggerRadius ? 0.95 : isDiscovered ? 0.35 : 0.65;
-
-        if (distToDest < dest.triggerRadius && distToDest < minDestDist) {
-          minDestDist = distToDest;
-          nearbyDest = dest;
-          currentLoc = dest.title;
-        }
-        if (!isDiscovered && !nextUndiscovered) {
-          nextUndiscovered = dest;
-        }
       }
 
-      if (!nextUndiscovered) {
-        nextUndiscovered =
-          WORLD_DESTINATIONS.find((d) => d.z < p.z - 8) ??
-          WORLD_DESTINATIONS[WORLD_DESTINATIONS.length - 1];
-      }
-
-      const activeNext = autoTargetRef.current ?? nextUndiscovered;
-
-      // Manual driving proximity behavior:
-      // 1) Record discovery when passing through checkpoint.
-      // 2) Automatically stop cleanly & open destination info once the player slows down/stops inside the zone!
-      if (modeRef.current === "PLAYING" && autoTargetRef.current === null) {
-        if (nearbyDest) {
-          if (!discoveredRef.current.has(nearbyDest.id)) {
-            discoveredRef.current.add(nearbyDest.id);
-            onDiscoverRef.current(nearbyDest);
-          }
-
-          const isStoppedNearDest =
-            Math.abs(p.velocity) < 1.6 &&
-            !inputRef.current.forward &&
-            !inputRef.current.backward;
-
-          if (isStoppedNearDest && parkedNoticeDestIdRef.current !== nearbyDest.id) {
-            parkedNoticeDestIdRef.current = nearbyDest.id;
-            p.velocity = 0;
-            onStopAtDestRef.current(nearbyDest);
-          }
-        } else {
-          parkedNoticeDestIdRef.current = null;
-        }
-      }
-
-      // Dynamic Highway Sign Gantry update toward NIT Warangal
       const distNextMeters = Math.max(0, Math.round(Math.abs(p.z - activeNext.z)));
       if (
         activeNext.id === "nit-warangal" &&
@@ -677,7 +898,7 @@ export function GameScene({
         handles.updateDynamicHighwaySign("NIT WARANGAL", distNextMeters);
       }
 
-      // Smooth Mouse Look + Rear-Three-Quarter / Dynamic Chase Camera
+      // Smooth Mouse Look + Camera Follow
       if (animate) {
         mouseRef.current.x += (mouseRef.current.targetX - mouseRef.current.x) * 0.06;
         mouseRef.current.y += (mouseRef.current.targetY - mouseRef.current.y) * 0.06;
@@ -731,32 +952,26 @@ export function GameScene({
           1,
           Math.max(0, (WORLD_START_Z - p.z) / TOTAL_ROUTE_SPAN)
         );
-        const drivingStatus: DrivingStatus =
-          autoTargetRef.current !== null
-            ? "AUTOPILOT"
-            : Math.abs(p.velocity) >= 1.5 ||
-              inputRef.current.forward ||
-              inputRef.current.backward
-            ? "MANUAL"
-            : "PARKED";
-
         onTelemetryRef.current({
           x: p.x,
           z: p.z,
           heading: p.heading,
           speedKmh: Math.round(Math.abs(p.velocity) * 3.6),
           drivingStatus,
-          autoTargetId: autoTargetRef.current?.id ?? null,
+          autoTargetId: cruiseRef.current.target?.id ?? null,
           currentLocationLabel: currentLoc,
           nextDestination: activeNext,
           distanceToNextMeters: distNextMeters,
           nearbyDestinationId: nearbyDest?.id ?? null,
           routeProgress: progress,
-          activeMissionName: autoTargetRef.current
-            ? `CRUISING TO ${autoTargetRef.current.shortLabel.toUpperCase()}`
-            : nearbyDest
-            ? `${nearbyDest.missionCode}: ${nearbyDest.missionName}`
-            : `HEADING TO ${activeNext.shortLabel.toUpperCase()}`
+          activeMissionName:
+            drivingStatus === "DOCKING" && cruiseRef.current.target
+              ? `ARRIVING AT ${cruiseRef.current.target.shortLabel.toUpperCase()}`
+              : drivingStatus === "CRUISING" && cruiseRef.current.target
+              ? `COLLECTING TO ${cruiseRef.current.target.shortLabel.toUpperCase()}`
+              : nearbyDest
+              ? `${nearbyDest.missionCode}: ${nearbyDest.missionName}`
+              : `HEADING TO ${activeNext.shortLabel.toUpperCase()}`
         });
       }
 
@@ -849,7 +1064,7 @@ export function GameScene({
     });
   }, [reducedMotion, autoDriveRequest, resetNonce, discoveredIds]);
 
-  // Complete Playable 2D Midnight Driving Canvas Fallback when WebGL is unavailable
+  // Playable 2D Canvas Fallback when WebGL is unavailable
   useEffect(() => {
     if (webglActive) return;
     const canvas = fallbackCanvasRef.current;
@@ -877,16 +1092,12 @@ export function GameScene({
         inputRef.current,
         modeRef.current,
         portfolioScrollRef.current,
-        autoTargetRef.current,
+        cruiseRef.current,
+        collectedRef.current,
         delta
       );
 
-      if (simResult.cancelledAutopilot) {
-        autoTargetRef.current = null;
-        onAutoCancelledRef.current();
-      }
       if (simResult.arrivedDest) {
-        autoTargetRef.current = null;
         parkedNoticeDestIdRef.current = simResult.arrivedDest.id;
         discoveredRef.current.add(simResult.arrivedDest.id);
         onAutoArrivedRef.current(simResult.arrivedDest);
@@ -916,16 +1127,19 @@ export function GameScene({
         ctx.fillRect(centerX - 2, sy, 4, 24);
       }
 
+      const { nearbyDest, activeNext, currentLoc, drivingStatus } =
+        evaluateDestinationProgress(p, inputRef.current, delta);
+
+      const activeTravelTargetId2D = cruiseRef.current.target?.id ?? null;
+
       COLLECTIBLE_TOKENS.forEach((tok) => {
-        if (collectedRef.current.has(tok.id)) return;
-        if (modeRef.current === "PLAYING") {
-          const dx = p.x - tok.x;
-          const dz = p.z - tok.z;
-          if (dx * dx + dz * dz < 11.5) {
-            collectedRef.current.add(tok.id);
-            onCollectRef.current(tok);
-            return;
-          }
+        const matchesTripTarget =
+          activeTravelTargetId2D === null || tok.destinationId === activeTravelTargetId2D;
+        if (collectedRef.current.has(tok.id) || !matchesTripTarget) return;
+        if (modeRef.current === "PLAYING" && isCarStrikingToken(p, tok.x, tok.z)) {
+          collectedRef.current.add(tok.id);
+          onCollectRef.current(tok);
+          return;
         }
         const sy = carScreenY - (p.z - tok.z) * pxPerMeter;
         if (sy > -40 && sy < h + 40) {
@@ -942,7 +1156,6 @@ export function GameScene({
         }
       });
 
-      let nearby: WorldDestination | null = null;
       WORLD_DESTINATIONS.forEach((d) => {
         const sy = carScreenY - (p.z - d.z) * pxPerMeter;
         if (sy > -120 && sy < h + 120) {
@@ -960,31 +1173,7 @@ export function GameScene({
           ctx.textAlign = "center";
           ctx.fillText(d.shortLabel, sx, sy + 4);
         }
-        if (Math.hypot(p.x - d.parkTarget.x * 0.6, p.z - d.z) < d.triggerRadius) {
-          nearby = d;
-        }
       });
-
-      if (modeRef.current === "PLAYING" && autoTargetRef.current === null) {
-        if (nearby) {
-          const nd = nearby as WorldDestination;
-          if (!discoveredRef.current.has(nd.id)) {
-            discoveredRef.current.add(nd.id);
-            onDiscoverRef.current(nd);
-          }
-          const isStopped =
-            Math.abs(p.velocity) < 1.6 &&
-            !inputRef.current.forward &&
-            !inputRef.current.backward;
-          if (isStopped && parkedNoticeDestIdRef.current !== nd.id) {
-            parkedNoticeDestIdRef.current = nd.id;
-            p.velocity = 0;
-            onStopAtDestRef.current(nd);
-          }
-        } else {
-          parkedNoticeDestIdRef.current = null;
-        }
-      }
 
       ctx.save();
       ctx.translate(centerX + p.x * pxPerMeter, carScreenY);
@@ -1000,34 +1189,24 @@ export function GameScene({
 
       if (now - lastEmit2D > 80) {
         lastEmit2D = now;
-        const nextD =
-          autoTargetRef.current ??
-          WORLD_DESTINATIONS.find((d) => !discoveredRef.current.has(d.id)) ??
-          WORLD_DESTINATIONS[WORLD_DESTINATIONS.length - 1];
-        const drivingStatus: DrivingStatus =
-          autoTargetRef.current !== null
-            ? "AUTOPILOT"
-            : Math.abs(p.velocity) >= 1.5 ||
-              inputRef.current.forward ||
-              inputRef.current.backward
-            ? "MANUAL"
-            : "PARKED";
-
         onTelemetryRef.current({
           x: p.x,
           z: p.z,
           heading: p.heading,
           speedKmh: Math.round(Math.abs(p.velocity) * 3.6),
           drivingStatus,
-          autoTargetId: autoTargetRef.current?.id ?? null,
-          currentLocationLabel: nearby ? (nearby as WorldDestination).title : "Midnight Highway",
-          nextDestination: nextD,
-          distanceToNextMeters: Math.round(Math.abs(p.z - nextD.z)),
-          nearbyDestinationId: nearby ? (nearby as WorldDestination).id : null,
+          autoTargetId: cruiseRef.current.target?.id ?? null,
+          currentLocationLabel: currentLoc,
+          nextDestination: activeNext,
+          distanceToNextMeters: Math.round(Math.abs(p.z - activeNext.z)),
+          nearbyDestinationId: nearbyDest?.id ?? null,
           routeProgress: Math.min(1, Math.max(0, (WORLD_START_Z - p.z) / TOTAL_ROUTE_SPAN)),
-          activeMissionName: autoTargetRef.current
-            ? `CRUISING TO ${autoTargetRef.current.shortLabel.toUpperCase()}`
-            : nextD.missionName
+          activeMissionName:
+            drivingStatus === "DOCKING" && cruiseRef.current.target
+              ? `ARRIVING AT ${cruiseRef.current.target.shortLabel.toUpperCase()}`
+              : drivingStatus === "CRUISING" && cruiseRef.current.target
+              ? `COLLECTING TO ${cruiseRef.current.target.shortLabel.toUpperCase()}`
+              : activeNext.missionName
         });
       }
 

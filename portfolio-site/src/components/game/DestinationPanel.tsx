@@ -14,6 +14,7 @@ import {
   type ProjectData
 } from "../../data/portfolioData";
 import {
+  COLLECTIBLE_TOKENS,
   WORLD_DESTINATIONS,
   type WorldDestination
 } from "./gameWorldData";
@@ -23,6 +24,7 @@ import { soundEngine } from "../../utils/soundEngine";
 
 interface DestinationPanelProps {
   destination: WorldDestination | null;
+  collectedIds: string[];
   onDismiss: () => void;
   onDriveToNext: (nextDestId: string) => void;
   onOpenInteractiveLab: (projectId: string) => void;
@@ -31,6 +33,7 @@ interface DestinationPanelProps {
 
 export function DestinationPanel({
   destination,
+  collectedIds,
   onDismiss,
   onDriveToNext,
   onOpenInteractiveLab,
@@ -43,6 +46,8 @@ export function DestinationPanel({
     : undefined;
 
   const nextDest = WORLD_DESTINATIONS.find((d) => d.order === destination.order + 1);
+  const destStackTokens = COLLECTIBLE_TOKENS.filter((t) => t.destinationId === destination.id);
+  const collectedCountForDest = destStackTokens.filter((t) => collectedIds.includes(t.id)).length;
 
   return (
     <aside
@@ -119,18 +124,42 @@ export function DestinationPanel({
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {project.verifiedTechStack
-                .flatMap((c) => c.technologies)
-                .slice(0, 10)
-                .map((tech) => (
-                  <span
-                    key={tech}
-                    className="px-2 py-0.5 rounded bg-[#091426] border border-[#C9D9F0]/14 font-mono text-[10px] text-[#C9D9F0]"
-                  >
-                    {tech}
-                  </span>
-                ))}
+            <div className="space-y-1.5">
+              {destStackTokens.length > 0 && (
+                <div className="font-mono text-[10px] uppercase tracking-wider text-[#F5BD67]">
+                  Road Stack Collected ({collectedCountForDest}/{destStackTokens.length})
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1.5">
+                {destStackTokens.map((tok) => {
+                  const collected = collectedIds.includes(tok.id);
+                  return (
+                    <span
+                      key={tok.id}
+                      className={`px-2 py-0.5 rounded font-mono text-[10px] border ${
+                        collected
+                          ? "bg-[#F5BD67]/20 border-[#F5BD67]/55 text-[#F5BD67] font-semibold"
+                          : "bg-[#091426] border-[#C9D9F0]/14 text-[#9BA9BD]"
+                      }`}
+                    >
+                      {tok.label}
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {project.verifiedTechStack
+                  .flatMap((c) => c.technologies)
+                  .slice(0, 10)
+                  .map((tech) => (
+                    <span
+                      key={tech}
+                      className="px-2 py-0.5 rounded bg-[#091426] border border-[#C9D9F0]/14 font-mono text-[10px] text-[#C9D9F0]"
+                    >
+                      {tech}
+                    </span>
+                  ))}
+              </div>
             </div>
           </div>
         )}

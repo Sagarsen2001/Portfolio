@@ -35,6 +35,14 @@ export function GameHUD({
     ? WORLD_DESTINATIONS.find((d) => d.id === telemetry.nearbyDestinationId)
     : undefined;
 
+  const focusDestId =
+    telemetry.nextDestination?.id === "berhampur-university"
+      ? "nit-warangal"
+      : telemetry.nextDestination?.id ?? "nit-warangal";
+  const focusDest = WORLD_DESTINATIONS.find((d) => d.id === focusDestId);
+  const routeTokens = COLLECTIBLE_TOKENS.filter((t) => t.destinationId === focusDestId);
+  const collectedForRoute = routeTokens.filter((t) => collectedIds.includes(t.id)).length;
+
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none">
       {/* Top Centered Achievement / Discovery Banner */}
@@ -57,23 +65,34 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Active Autopilot Cruise Indicator */}
-      {telemetry.drivingStatus === "AUTOPILOT" && (
+      {/* Active Highway Collector / Auto-Arrive Indicator */}
+      {(telemetry.drivingStatus === "CRUISING" || telemetry.drivingStatus === "DOCKING") && (
         <div
           role="status"
-          className="fixed bottom-28 md:bottom-10 left-1/2 -translate-x-1/2 z-30 px-5 py-2.5 rounded-full bg-[#091426]/92 border border-[#F5BD67]/50 backdrop-blur-xl text-center shadow-[0_14px_34px_-10px_rgba(245,189,103,0.4)] animate-fade-in"
+          className="fixed bottom-28 md:bottom-10 left-1/2 -translate-x-1/2 z-30 px-5 py-2.5 rounded-full bg-[#091426]/92 border border-[#F5BD67]/50 backdrop-blur-xl text-center shadow-[0_14px_34px_-10px_rgba(245,189,103,0.4)] animate-fade-in max-w-[92vw]"
         >
-          <span className="font-mono text-[10px] sm:text-xs tracking-[0.14em] uppercase text-[#F5BD67] font-semibold">
-            Cruising to {telemetry.nextDestination?.shortLabel ?? "Destination"}
-          </span>
-          <span className="hidden sm:inline font-mono text-[10px] text-[#9BA9BD] ml-2">
-            • Press W / A / S / D anytime to steer manually
-          </span>
+          {telemetry.drivingStatus === "CRUISING" ? (
+            <>
+              <span className="font-mono text-[10px] sm:text-xs tracking-[0.12em] uppercase text-[#F5BD67] font-semibold">
+                Collector Run → {telemetry.nextDestination?.shortLabel ?? "Destination"}
+              </span>
+              <span className="hidden sm:inline font-mono text-[10px] text-[#C9D9F0] ml-2">
+                • Steer A / D freely to collect skills • Hold S / Space to stop &amp; arrive
+              </span>
+            </>
+          ) : (
+            <span className="font-mono text-[10px] sm:text-xs tracking-[0.14em] uppercase text-[#70D6FF] font-semibold">
+              Stopping — Auto-Arriving at {telemetry.nextDestination?.shortLabel ?? "Destination"}...
+            </span>
+          )}
         </div>
       )}
 
       {/* Contextual Checkpoint Explore Prompt (when parked/slow near a landmark) */}
-      {nearbyDest && !panelOpen && telemetry.drivingStatus !== "AUTOPILOT" && (
+      {nearbyDest &&
+        !panelOpen &&
+        telemetry.drivingStatus !== "CRUISING" &&
+        telemetry.drivingStatus !== "DOCKING" && (
         <div className="fixed bottom-28 md:bottom-10 left-1/2 -translate-x-1/2 z-30 pointer-events-auto animate-fade-up">
           <button
             type="button"
@@ -110,14 +129,17 @@ export function GameHUD({
                 </span>
                 <span
                   className={`px-1.5 py-0.5 rounded font-mono text-[8px] tracking-wider uppercase ${
-                    telemetry.drivingStatus === "AUTOPILOT"
-                      ? "bg-[#F5BD67]/18 text-[#F5BD67]"
-                      : telemetry.drivingStatus === "MANUAL"
+                    telemetry.drivingStatus === "CRUISING"
+                      ? "bg-[#F5BD67]/20 text-[#F5BD67]"
+                      : telemetry.drivingStatus === "DOCKING" || telemetry.drivingStatus === "MANUAL"
                       ? "bg-[#70D6FF]/18 text-[#70D6FF]"
                       : "bg-[#10243D] text-[#C9D9F0]"
                   }`}
                 >
                   {telemetry.drivingStatus}
+                </span>
+                <span className="sm:hidden font-mono text-[9px] text-[#F5BD67]">
+                  • {collectedForRoute}/{routeTokens.length}
                 </span>
               </div>
               <div className="font-display text-xs sm:text-sm font-semibold text-[#F4F7FC] truncate">
@@ -209,14 +231,16 @@ export function GameHUD({
 
       {/* Top-Right Tech Collectibles + Interactive Minimap (hidden on narrow mobile to preserve driving viewport) */}
       <div className="hidden sm:flex fixed bottom-6 right-6 z-20 pointer-events-auto flex-col items-end gap-2.5">
-        {/* Collectible Tokens Pill */}
-        <div className="rounded-xl bg-[#050914]/82 border border-[#C9D9F0]/16 backdrop-blur-xl px-3 py-2 flex items-center gap-2 shadow-lg">
-          <Sparkles className="w-3.5 h-3.5 text-[#F5BD67] shrink-0" />
-          <span className="font-mono text-[10px] tracking-[0.12em] uppercase text-[#C9D9F0] hidden md:inline">
-            Tech Collected:
-          </span>
-          <div className="flex flex-wrap gap-1 max-w-[11rem] sm:max-w-none justify-end">
-            {COLLECTIBLE_TOKENS.map((tok: CollectibleToken) => {
+        {/* Target Destination Project Stack Collectibles */}
+        <div className="rounded-xl bg-[#050914]/82 border border-[#C9D9F0]/16 backdrop-blur-xl px-3 py-2 flex flex-col items-end gap-1.5 shadow-lg max-w-[32rem]">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5 text-[#F5BD67] shrink-0" />
+            <span className="font-mono text-[10px] tracking-[0.12em] uppercase text-[#C9D9F0]">
+              {focusDest?.shortLabel ?? "Stack"} ({collectedForRoute}/{routeTokens.length} Tools Collected)
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1 justify-end">
+            {routeTokens.map((tok: CollectibleToken) => {
               const hasTok = collectedIds.includes(tok.id);
               return (
                 <span
@@ -225,7 +249,7 @@ export function GameHUD({
                   className={`px-1.5 py-0.5 rounded font-mono text-[9px] border transition ${
                     hasTok
                       ? "bg-[#F5BD67]/20 border-[#F5BD67]/60 text-[#F5BD67] font-bold"
-                      : "bg-[#091426]/80 border-[#C9D9F0]/12 text-[#9BA9BD]/55"
+                      : "bg-[#091426]/80 border-[#C9D9F0]/12 text-[#9BA9BD]/65"
                   }`}
                 >
                   {tok.label}
