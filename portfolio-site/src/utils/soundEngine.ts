@@ -1,23 +1,33 @@
 /**
  * Procedural Web Audio API Sound Engine
- * Zero external audio assets required. Strictly respects user mute preferences and never autoplays without explicit interaction.
+ * Starts with speaker ON by default, unlocks cleanly on the visitor's first gesture,
+ * and allows explicit one-click muting at any time.
  */
 
 class NightDriveSoundEngine {
   private ctx: AudioContext | null = null;
-  private isMuted: boolean = true;
+  private isMuted: boolean = false;
+  private hasStartedAmbient: boolean = false;
   private ambientOsc1: OscillatorNode | null = null;
   private ambientOsc2: OscillatorNode | null = null;
   private ambientGain: GainNode | null = null;
 
-  private initContext(): AudioContext | null {
-    if (this.ctx) return this.ctx;
+  private ensureContext(): AudioContext | null {
+    if (this.ctx) {
+      if (this.ctx.state === "suspended") {
+        void this.ctx.resume();
+      }
+      return this.ctx;
+    }
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        if (this.ctx.state === "suspended") {
+          void this.ctx.resume();
+        }
       }
     } catch {
       this.ctx = null;
@@ -29,8 +39,37 @@ class NightDriveSoundEngine {
     return this.isMuted;
   }
 
+  /**
+   * Called on the visitor's first pointer/key gesture so browser audio unlocks seamlessly.
+   */
+  public unlockOnUserGesture(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (ctx && !this.hasStartedAmbient) {
+      this.startAmbientPad();
+    }
+  }
+
+  /**
+   * Smoothly modulates midnight engine hum with vehicle speed when unmuted.
+   */
+  public setEngineSpeed(speedKmh: number): void {
+    if (this.isMuted || !this.ctx || !this.ambientOsc1 || !this.ambientOsc2 || !this.ambientGain) {
+      return;
+    }
+    try {
+      const now = this.ctx.currentTime;
+      const ratio = Math.min(1, Math.max(0, speedKmh / 130));
+      this.ambientOsc1.frequency.setTargetAtTime(68 + ratio * 34, now, 0.12);
+      this.ambientOsc2.frequency.setTargetAtTime(102 + ratio * 51, now, 0.12);
+      this.ambientGain.gain.setTargetAtTime(0.018 + ratio * 0.016, now, 0.15);
+    } catch {
+      // Ignore audio update error
+    }
+  }
+
   private startAmbientPad(): void {
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx || this.ambientOsc1) return;
 
     try {
@@ -41,15 +80,15 @@ class NightDriveSoundEngine {
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.022, now + 0.9);
+      gain.gain.exponentialRampToValueAtTime(0.018, now + 0.9);
 
       const osc1 = ctx.createOscillator();
       osc1.type = "sine";
-      osc1.frequency.setValueAtTime(73.42, now); // D2 warm midnight drone
+      osc1.frequency.setValueAtTime(68.0, now);
 
       const osc2 = ctx.createOscillator();
       osc2.type = "triangle";
-      osc2.frequency.setValueAtTime(110.0, now); // A2 subtle fifth
+      osc2.frequency.setValueAtTime(102.0, now);
 
       osc1.connect(filter);
       osc2.connect(filter);
@@ -62,12 +101,14 @@ class NightDriveSoundEngine {
       this.ambientOsc1 = osc1;
       this.ambientOsc2 = osc2;
       this.ambientGain = gain;
+      this.hasStartedAmbient = true;
     } catch {
       // Ignore audio initialization failure
     }
   }
 
   private stopAmbientPad(): void {
+    this.hasStartedAmbient = false;
     if (!this.ctx || !this.ambientOsc1 || !this.ambientOsc2 || !this.ambientGain) return;
     try {
       const now = this.ctx.currentTime;
@@ -93,10 +134,7 @@ class NightDriveSoundEngine {
   public toggleMute(): boolean {
     this.isMuted = !this.isMuted;
     if (!this.isMuted) {
-      const ctx = this.initContext();
-      if (ctx && ctx.state === "suspended") {
-        void ctx.resume();
-      }
+      this.ensureContext();
       this.startAmbientPad();
       this.playBlip(660, 0.045);
     } else {
@@ -108,10 +146,7 @@ class NightDriveSoundEngine {
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
     if (!muted) {
-      const ctx = this.initContext();
-      if (ctx && ctx.state === "suspended") {
-        void ctx.resume();
-      }
+      this.ensureContext();
       this.startAmbientPad();
     } else {
       this.stopAmbientPad();
@@ -123,7 +158,7 @@ class NightDriveSoundEngine {
    */
   public playBlip(freq = 640, duration = 0.04): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {
@@ -153,7 +188,7 @@ class NightDriveSoundEngine {
    */
   public playAlert(): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {
@@ -184,7 +219,7 @@ class NightDriveSoundEngine {
    */
   public playQuantumChime(): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {
@@ -216,7 +251,7 @@ class NightDriveSoundEngine {
    */
   public playShieldEngage(): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {
@@ -246,7 +281,7 @@ class NightDriveSoundEngine {
    */
   public playSuccess(): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {
@@ -276,7 +311,7 @@ class NightDriveSoundEngine {
    */
   public playTokenCollect(): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {
@@ -305,7 +340,7 @@ class NightDriveSoundEngine {
    */
   public playCheckpointUnlock(): void {
     if (this.isMuted) return;
-    const ctx = this.initContext();
+    const ctx = this.ensureContext();
     if (!ctx) return;
 
     try {

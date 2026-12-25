@@ -160,13 +160,18 @@ export function Navbar({
 
           <button
             type="button"
+            data-audio-toggle="true"
             onClick={onToggleAudio}
-            aria-label={isMuted ? "Enable subtle ambient audio" : "Mute ambient audio"}
+            aria-label={isMuted ? "Enable night drive audio" : "Mute night drive audio"}
             aria-pressed={!isMuted}
-            title={isMuted ? "Ambient Night Drive Audio (Muted)" : "Ambient Night Drive Audio (On)"}
-            className="p-2 rounded-lg bg-[#091426]/80 border border-[#C9D9F0]/15 text-[#9BA9BD] hover:text-[#F4F7FC] hover:border-[#C9D9F0]/35 transition-colors cursor-pointer"
+            title={isMuted ? "Speaker Muted — Click to Unmute" : "Speaker On — Click to Mute"}
+            className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+              isMuted
+                ? "bg-[#091426]/80 border-[#C9D9F0]/15 text-[#9BA9BD] hover:text-[#F4F7FC] hover:border-[#C9D9F0]/35"
+                : "bg-[#10243D]/85 border-[#F5BD67]/45 text-[#F5BD67] hover:border-[#F5BD67]"
+            }`}
           >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-[#F5BD67]" />}
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
           <a

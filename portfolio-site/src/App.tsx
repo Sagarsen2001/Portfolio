@@ -105,7 +105,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const unlock = (e: Event) => {
+      if (e.target instanceof Element && e.target.closest("[data-audio-toggle]")) {
+        return;
+      }
+      soundEngine.unlockOnUserGesture();
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
     return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -263,6 +273,14 @@ export function App() {
     setIsMuted(soundEngine.toggleMute());
   }, []);
 
+  const handleTelemetry = useCallback(
+    (nextTelemetry: GameTelemetry) => {
+      setTelemetry(nextTelemetry);
+      soundEngine.setEngineSpeed(gameMode === "PLAYING" ? nextTelemetry.speedKmh : 0);
+    },
+    [gameMode]
+  );
+
   const handleDiscoverDestination = useCallback(
     (dest: WorldDestination) => {
       setDiscoveredIds((prev) => (prev.includes(dest.id) ? prev : [...prev, dest.id]));
@@ -416,7 +434,7 @@ export function App() {
         collectedIds={collectedIds}
         autoDriveRequest={autoDriveRequest}
         resetNonce={resetNonce}
-        onTelemetry={setTelemetry}
+        onTelemetry={handleTelemetry}
         onDiscoverDestination={handleDiscoverDestination}
         onStopAtDestination={handleStopAtDestination}
         onAutoDriveArrived={handleAutoDriveArrived}
