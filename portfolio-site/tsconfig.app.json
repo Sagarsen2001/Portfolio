@@ -17,10 +17,21 @@
     "jsx": "react-jsx",
 
     /* Linting */
+    "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": [
+    "src/components/campus",
+    "src/components/cinematic",
+    "src/components/missions",
+    "src/components/operations",
+    "src/components/presentation",
+    "src/components/sections/ProjectsDirectory.tsx",
+    "src/components/sections/EducationTimeline.tsx",
+    "src/components/sections/ContactTerminal.tsx"
+  ]
 }

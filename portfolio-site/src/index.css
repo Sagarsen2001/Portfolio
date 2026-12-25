@@ -1,104 +1,154 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: "Space Grotesk", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-midnight-950: #050914;
+  --color-midnight-900: #091426;
+  --color-midnight-800: #10243d;
+  --color-moonlight: #c9d9f0;
+  --color-amber-glow: #f5bd67;
+  --color-cyan-mist: #70d6ff;
+  --color-text-primary: #f4f7fc;
+  --color-text-secondary: #9ba9bd;
+}
+
 @layer base {
   :root {
-    --bg-main: #f8fafc;
-    --bg-surface: #ffffff;
-    --bg-card: rgba(255, 255, 255, 0.92);
-    --accent-emerald: #16a34a;
-    --accent-emerald-light: #dcfce7;
-    --accent-teal: #0d9488;
-    --accent-amber: #d97706;
-    --accent-crimson: #dc2626;
-    --border-light: rgba(226, 232, 240, 0.9);
-    --border-accent: rgba(22, 163, 74, 0.35);
-    --text-primary: #0f172a;
-    --text-secondary: #334155;
-    --text-muted: #64748b;
-  }
-
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+    --bg-primary: #050914;
+    --bg-secondary: #091426;
+    --bg-deep-blue: #10243d;
+    --moonlight-silver: #c9d9f0;
+    --streetlight-amber: #f5bd67;
+    --soft-cyan: #70d6ff;
+    --text-primary: #f4f7fc;
+    --text-secondary: #9ba9bd;
+    color-scheme: dark;
   }
 
   html {
     scroll-behavior: smooth;
-    background-color: var(--bg-main);
+    background-color: var(--bg-primary);
     color: var(--text-primary);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--font-sans);
+    scroll-padding-top: 5.5rem;
   }
 
   body {
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
     overflow-x: hidden;
     min-height: 100vh;
   }
 
-  #root {
-    width: 100%;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--streetlight-amber);
+    outline-offset: 3px;
   }
 }
 
-/* Light Theme Tactical HUD & Gaming Utility Classes */
-.tactical-border {
-  border: 1px solid rgba(22, 163, 74, 0.3);
-  box-shadow: 0 4px 15px rgba(22, 163, 74, 0.08);
+/* Custom sleek midnight scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 
-.tactical-card {
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(226, 232, 240, 0.9);
-  box-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+::-webkit-scrollbar-track {
+  background: #050914;
 }
 
-.tactical-card:hover {
-  border-color: rgba(22, 163, 74, 0.5);
-  box-shadow: 0 10px 25px -3px rgba(22, 163, 74, 0.12), 0 4px 10px -2px rgba(15, 23, 42, 0.04);
-  transform: translateY(-2px);
+::-webkit-scrollbar-thumb {
+  background: rgba(201, 217, 240, 0.18);
+  border-radius: 9999px;
 }
 
-.clip-corner {
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 189, 103, 0.45);
 }
 
-.clip-corner-br {
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
+/* Purposeful subtle animations */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
-.clip-tag {
-  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.scanline-overlay {
+@keyframes moonBreath {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-fade-up {
+  animation: fadeUp 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-moon-breath {
+  animation: moonBreath 6s ease-in-out infinite;
+}
+
+/* Architectural hairline divider */
+.horizon-divider {
+  height: 1px;
   background: linear-gradient(
-    rgba(255, 255, 255, 0) 50%, 
-    rgba(15, 23, 42, 0.03) 50%
+    90deg,
+    transparent 0%,
+    rgba(201, 217, 240, 0.16) 20%,
+    rgba(245, 189, 103, 0.32) 50%,
+    rgba(112, 214, 255, 0.18) 80%,
+    transparent 100%
   );
-  background-size: 100% 4px;
-  pointer-events: none;
 }
 
-.grid-bg {
-  background-size: 40px 40px;
-  background-image: 
-    linear-gradient(to right, rgba(16, 185, 129, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(16, 185, 129, 0.05) 1px, transparent 1px);
+/* Surface helpers — varied purposefully rather than overused glass */
+.midnight-panel {
+  background: linear-gradient(160deg, rgba(16, 36, 61, 0.52) 0%, rgba(9, 20, 38, 0.84) 100%);
+  border: 1px solid rgba(201, 217, 240, 0.12);
+  box-shadow:
+    0 24px 60px -24px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 0 rgba(201, 217, 240, 0.08);
 }
 
-.glow-emerald {
-  text-shadow: 0 0 12px rgba(22, 163, 74, 0.35);
+.midnight-surface {
+  background: rgba(9, 20, 38, 0.9);
+  border: 1px solid rgba(201, 217, 240, 0.11);
 }
 
-/* Reduced motion preference */
+/* Respect reduced motion globally */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   *, ::before, ::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;

@@ -1,26 +1,25 @@
 /**
  * Procedural Web Audio API Sound Engine
- * Zero external audio assets required. All audio is generated procedurally with Web Audio oscillators.
- * Strictly respects user mute preferences and never autoplays without user interaction.
+ * Zero external audio assets required. Strictly respects user mute preferences and never autoplays without explicit interaction.
  */
 
-class TacticalSoundEngine {
+class NightDriveSoundEngine {
   private ctx: AudioContext | null = null;
-  private isMuted: boolean = true; // Default to muted for professional compliance
-
-  constructor() {
-    // AudioContext will be initialized on first user gesture to comply with browser autoplay policies
-  }
+  private isMuted: boolean = true;
+  private ambientOsc1: OscillatorNode | null = null;
+  private ambientOsc2: OscillatorNode | null = null;
+  private ambientGain: GainNode | null = null;
 
   private initContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
     } catch {
-      // Audio not supported in environment
       this.ctx = null;
     }
     return this.ctx;
@@ -30,14 +29,78 @@ class TacticalSoundEngine {
     return this.isMuted;
   }
 
+  private startAmbientPad(): void {
+    const ctx = this.initContext();
+    if (!ctx || this.ambientOsc1) return;
+
+    try {
+      const now = ctx.currentTime;
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(220, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.022, now + 0.9);
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = "sine";
+      osc1.frequency.setValueAtTime(73.42, now); // D2 warm midnight drone
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = "triangle";
+      osc2.frequency.setValueAtTime(110.0, now); // A2 subtle fifth
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+
+      this.ambientOsc1 = osc1;
+      this.ambientOsc2 = osc2;
+      this.ambientGain = gain;
+    } catch {
+      // Ignore audio initialization failure
+    }
+  }
+
+  private stopAmbientPad(): void {
+    if (!this.ctx || !this.ambientOsc1 || !this.ambientOsc2 || !this.ambientGain) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc1 = this.ambientOsc1;
+      const osc2 = this.ambientOsc2;
+      const gain = this.ambientGain;
+
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(Math.max(gain.gain.value, 0.0001), now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+
+      osc1.stop(now + 0.38);
+      osc2.stop(now + 0.38);
+    } catch {
+      // Ignore cleanup error
+    } finally {
+      this.ambientOsc1 = null;
+      this.ambientOsc2 = null;
+      this.ambientGain = null;
+    }
+  }
+
   public toggleMute(): boolean {
     this.isMuted = !this.isMuted;
     if (!this.isMuted) {
       const ctx = this.initContext();
       if (ctx && ctx.state === "suspended") {
-        ctx.resume();
+        void ctx.resume();
       }
-      this.playBlip(880, 0.05); // Confirmation chirp
+      this.startAmbientPad();
+      this.playBlip(660, 0.045);
+    } else {
+      this.stopAmbientPad();
     }
     return this.isMuted;
   }
@@ -47,42 +110,46 @@ class TacticalSoundEngine {
     if (!muted) {
       const ctx = this.initContext();
       if (ctx && ctx.state === "suspended") {
-        ctx.resume();
+        void ctx.resume();
       }
+      this.startAmbientPad();
+    } else {
+      this.stopAmbientPad();
     }
   }
 
   /**
-   * Crisp UI interaction click
+   * Subtle crystalline UI tick
    */
-  public playBlip(freq = 720, duration = 0.04): void {
+  public playBlip(freq = 640, duration = 0.04): void {
     if (this.isMuted) return;
     const ctx = this.initContext();
     if (!ctx) return;
 
     try {
+      const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
       osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(freq * 0.5, ctx.currentTime + duration);
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.65, now + duration);
 
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
 
-      osc.start();
-      osc.stop(ctx.currentTime + duration);
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
     } catch {
       // Ignore audio error
     }
   }
 
   /**
-   * Ominous tactical alert siren for crisis event or cyber attack surge
+   * Soft warning pulse (no harsh siren)
    */
   public playAlert(): void {
     if (this.isMuted) return;
@@ -94,76 +161,13 @@ class TacticalSoundEngine {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(320, now);
-      osc.frequency.linearRampToValueAtTime(540, now + 0.15);
-      osc.frequency.linearRampToValueAtTime(320, now + 0.3);
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.linearRampToValueAtTime(460, now + 0.14);
+      osc.frequency.linearRampToValueAtTime(340, now + 0.28);
 
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.linearRampToValueAtTime(0.1, now + 0.15);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-
-      osc.start(now);
-      osc.stop(now + 0.45);
-    } catch {
-      // Ignore audio error
-    }
-  }
-
-  /**
-   * Harmonic chime for quantum state collapse and semantic resolution
-   */
-  public playQuantumChime(): void {
-    if (this.isMuted) return;
-    const ctx = this.initContext();
-    if (!ctx) return;
-
-    try {
-      const freqs = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
-      freqs.forEach((freq, idx) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const startTime = ctx.currentTime + idx * 0.06;
-
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(freq, startTime);
-
-        gain.gain.setValueAtTime(0.05, startTime);
-        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.5);
-
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-
-        osc.start(startTime);
-        osc.stop(startTime + 0.55);
-      });
-    } catch {
-      // Ignore audio error
-    }
-  }
-
-  /**
-   * High-tech OpenFlow SDN shield engagement sound
-   */
-  public playShieldEngage(): void {
-    if (this.isMuted) return;
-    const ctx = this.initContext();
-    if (!ctx) return;
-
-    try {
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(180, now);
-      osc.frequency.exponentialRampToValueAtTime(880, now + 0.25);
-
-      gain.gain.setValueAtTime(0.09, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -176,9 +180,41 @@ class TacticalSoundEngine {
   }
 
   /**
-   * Low bass rumble for vehicle transition and operations boot
+   * Serene harmonic chime for semantic collapse / milestone verification
    */
-  public playEngineRumble(): void {
+  public playQuantumChime(): void {
+    if (this.isMuted) return;
+    const ctx = this.initContext();
+    if (!ctx) return;
+
+    try {
+      const freqs = [440, 554.37, 659.25, 880]; // A major ambient chord
+      freqs.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const startTime = ctx.currentTime + idx * 0.065;
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, startTime);
+
+        gain.gain.setValueAtTime(0.038, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, startTime + 0.55);
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(startTime);
+        osc.stop(startTime + 0.6);
+      });
+    } catch {
+      // Ignore audio error
+    }
+  }
+
+  /**
+   * Smooth confirmation swell for SDN mitigation / approval
+   */
+  public playShieldEngage(): void {
     if (this.isMuted) return;
     const ctx = this.initContext();
     if (!ctx) return;
@@ -188,26 +224,25 @@ class TacticalSoundEngine {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
 
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(65, now);
-      osc.frequency.linearRampToValueAtTime(85, now + 0.3);
-      osc.frequency.linearRampToValueAtTime(55, now + 0.6);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(220, now);
+      osc.frequency.exponentialRampToValueAtTime(660, now + 0.24);
 
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+      gain.gain.setValueAtTime(0.055, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
 
       osc.start(now);
-      osc.stop(now + 0.75);
+      osc.stop(now + 0.38);
     } catch {
       // Ignore audio error
     }
   }
 
   /**
-   * Positive completion confirmation
+   * Gentle completion tone
    */
   public playSuccess(): void {
     if (this.isMuted) return;
@@ -221,21 +256,78 @@ class TacticalSoundEngine {
 
       osc.type = "sine";
       osc.frequency.setValueAtTime(440, now);
-      osc.frequency.setValueAtTime(880, now + 0.1);
+      osc.frequency.setValueAtTime(659.25, now + 0.09);
 
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
 
       osc.start(now);
-      osc.stop(now + 0.35);
+      osc.stop(now + 0.32);
+    } catch {
+      // Ignore audio error
+    }
+  }
+
+  /**
+   * Bright chime when picking up a tech collectible along the highway
+   */
+  public playTokenCollect(): void {
+    if (this.isMuted) return;
+    const ctx = this.initContext();
+    if (!ctx) return;
+
+    try {
+      const now = ctx.currentTime;
+      const notes = [587.33, 880]; // D5 -> A5
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.055;
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.045, start);
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.28);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.3);
+      });
+    } catch {
+      // Ignore audio error
+    }
+  }
+
+  /**
+   * Warm harmonic triad when discovering a university or project checkpoint
+   */
+  public playCheckpointUnlock(): void {
+    if (this.isMuted) return;
+    const ctx = this.initContext();
+    if (!ctx) return;
+
+    try {
+      const now = ctx.currentTime;
+      const notes = [392.0, 493.88, 587.33, 783.99]; // G major 9 lift
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = now + idx * 0.075;
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.04, start);
+        gain.gain.exponentialRampToValueAtTime(0.0005, start + 0.6);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.64);
+      });
     } catch {
       // Ignore audio error
     }
   }
 }
 
-export const soundEngine = new TacticalSoundEngine();
-
+export const soundEngine = new NightDriveSoundEngine();
